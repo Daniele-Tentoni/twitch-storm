@@ -1,0 +1,8 @@
+node_modules
+dist
+graphify-out
+cypress/screenshots
+cypress/videos
+.github/modernize
+package-lock.json
+*.md

@@ -14,6 +14,8 @@
     "dev": "vite",
     "build": "npm run typecheck && vite build",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p cypress/tsconfig.json",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "cypress run"
@@ -22,11 +24,12 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.2",
     "@types/node": "^22.20.8",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.4.6",
     "cypress": "^14.5.4",
     "jsdom": "^26.1.0",
+    "prettier": "3.10.3",
     "typescript": "^5.9.3",
     "vite": "^8.4.5",
     "vite-plugin-pwa": "^2.0.0",
