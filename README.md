@@ -23,4 +23,11 @@ npm test
 npm run test:e2e
 ```
 
-I test e la build vengono eseguiti già automaticamente per ogni pull request.
+Per formattare il codice o verificarne la formattazione:
+
+```
+npm run format
+npm run format:check
+```
+
+Il controllo della formattazione, i test e la build vengono eseguiti automaticamente per ogni pull request.
