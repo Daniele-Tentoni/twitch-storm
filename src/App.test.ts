@@ -69,14 +69,18 @@ describe('riserva di mana', () => {
     expect(pool(wrapper, 'G')).toBe('4');
     expect(pool(wrapper, 'U')).toBe('1');
     expect(wrapper.get('.millable').text()).toBe('4 mill');
-    await button(wrapper, 'Annulla').trigger('click');
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('0');
     expect(pool(wrapper, 'U')).toBe('0');
   });
 
   it('mantiene funzionanti i Market Festival salvati in partite precedenti', async () => {
     vi.stubGlobal('localStorage', {
-      getItem: vi.fn(() => JSON.stringify({ auras: [{ type: 'market', colors: ['U', 'R'] }] })),
+      getItem: vi.fn((key: string) =>
+        key === 'twitch-storm'
+          ? JSON.stringify({ auras: [{ type: 'market', colors: ['U', 'R'] }] })
+          : null,
+      ),
       setItem: vi.fn(),
     });
     const wrapper = mount(App);
@@ -114,7 +118,7 @@ describe('riserva di mana', () => {
 
     expect(pool(wrapper, 'G')).toBe('0');
     expect(pool(wrapper, 'U')).toBe('1');
-    await button(wrapper, 'Annulla').trigger('click');
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('2');
     expect(pool(wrapper, 'U')).toBe('2');
   });
@@ -135,14 +139,166 @@ describe('riserva di mana', () => {
 
   it('non permette una riserva negativa e ripristina la riserva svuotata', async () => {
     const wrapper = mount(App);
+    expect(wrapper.get('[aria-label="Annulla"] svg').attributes('aria-hidden')).toBe('true');
+    expect(wrapper.get('[aria-label="Svuota riserva"] svg').attributes('aria-hidden')).toBe('true');
     await wrapper.get('[aria-label="Togli Verde"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('0');
-    expect(button(wrapper, 'Annulla').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('[aria-label="Annulla"]').attributes('disabled')).toBeDefined();
     await addMana(wrapper, 'G', 1);
-    await button(wrapper, 'Svuota riserva').trigger('click');
+    await wrapper.get('[aria-label="Svuota riserva"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('0');
-    await button(wrapper, 'Annulla').trigger('click');
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('1');
+  });
+});
+
+describe('log degli avvenimenti', () => {
+  it('registra azioni e stato, conserva i log tra partite e ricaricamenti e chiede conferma per eliminarli', async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: (key: string) => data.delete(key),
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const wrapper = mount(App);
+    await wrapper.get('[aria-label="Terra Blu"]').trigger('click');
+    await button(wrapper, '+ Fertile Ground').trigger('click');
+    await aura(wrapper, 'Fertile Ground').get('button.R').trigger('click');
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    await wrapper.get('[aria-label="Svuota riserva"]').trigger('click');
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
+    await button(wrapper, 'Vizier').trigger('click');
+    await wrapper.get('[aria-label="Aggiungi Verde"]').trigger('click');
+    await wrapper.get('[aria-label="Togli Verde"]').trigger('click');
+    const remove = aura(wrapper, 'Fertile Ground').get('[aria-label="Rimuovi Fertile Ground #1"]');
+    expect(remove.get('svg').attributes('aria-hidden')).toBe('true');
+    await remove.trigger('click');
+    await button(wrapper, 'Chiusura').trigger('click');
+    await wrapper.get('input').setValue(6);
+    await wrapper.get('select').setValue('2');
+    await button(wrapper, 'Nuova partita').trigger('click');
+    await button(wrapper, 'Confermi?').trigger('click');
+    expect(wrapper.findAll('button').some((item) => item.text() === 'Svuota log')).toBe(false);
+    await button(wrapper, 'Log').trigger('click');
+    expect(wrapper.text()).toContain('Iniziata una nuova partita.');
+    expect(wrapper.text()).toContain('Colore base della terra: G → U.');
+    expect(wrapper.text()).toContain('Fertile Ground #1, colore 1: U → R.');
+    expect(wrapper.text()).toContain('Terra tappata: prodotto U R.');
+    expect(wrapper.text()).toContain('riserva: U:1 R:1');
+    expect(wrapper.text()).toContain('Pagato Vizier: 1 + U.');
+    expect(wrapper.text()).toContain('Aggiunto 1 mana Verde.');
+    expect(wrapper.text()).toContain('Rimosso 1 mana Verde.');
+    expect(wrapper.text()).toContain('Rimosso Fertile Ground #1 dalla terra.');
+    expect(wrapper.text()).toContain('Carte nel grimorio avversario: 6.');
+    expect(wrapper.text()).toContain('Pescata finale: Make It So.');
+    const entries = wrapper.findAll('.log-list li');
+    expect(entries[0].text()).toContain('Iniziata una nuova partita.');
+    expect(entries.at(-1)?.text()).toContain('Inizio registrazione.');
+    expect(
+      entries.every(
+        (entry) => !Number.isNaN(Date.parse(entry.get('time').attributes('datetime') ?? '')),
+      ),
+    ).toBe(true);
+    const count = wrapper.findAll('.log-list li').length;
+    await button(wrapper, 'Svuota log').trigger('click');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(wrapper.findAll('.log-list li')).toHaveLength(count);
+    wrapper.unmount();
+
+    const restored = mount(App);
+    await button(restored, 'Log').trigger('click');
+    expect(restored.findAll('.log-list li')).toHaveLength(count);
+    confirm.mockReturnValue(true);
+    await button(restored, 'Svuota log').trigger('click');
+    expect(restored.text()).toContain('Nessun avvenimento registrato.');
+    expect(data.has('twitch-storm-log')).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it('compatta gli stati dei nuovi log senza nascondere il verde scelto per altri incantesimi', async () => {
+    const wrapper = mount(App);
+    await button(wrapper, '+ Wild Growth').trigger('click');
+    await button(wrapper, '+ Overgrowth').trigger('click');
+    await button(wrapper, '+ Fertile Ground').trigger('click');
+    await aura(wrapper, 'Fertile Ground').get('button.G').trigger('click');
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    await button(wrapper, 'Log').trigger('click');
+    const states = wrapper.findAll('.log-list small').map((item) => item.text());
+    expect(states[0]).toBe(
+      'Terra: G; incantesimi: Wild Growth; Overgrowth; Fertile Ground (G); riserva: G:5.',
+    );
+    expect(states.at(-1)).toContain('riserva: vuota.');
+    expect(states.every((state) => !state.includes(':0'))).toBe(true);
+    expect(states.every((state) => !state.includes('carte avversario:'))).toBe(true);
+    expect(states.every((state) => !state.includes('pescata:'))).toBe(true);
+  });
+
+  it('mostra in formato compatto anche i log salvati con il formato precedente', async () => {
+    const oldLog = [
+      {
+        time: '2026-12-22T10:00:00.000Z',
+        message: 'Terra tappata.',
+        state:
+          'Terra: G; incantesimi: Wild Growth (G); Overgrowth (G, G); Fertile Ground (G); Market Festival (U, R); riserva: W:0 U:10 B:0 R:1 G:0; carte avversario: 40; pescata: Deep Analysis.',
+      },
+      {
+        time: '2026-12-22T10:01:00.000Z',
+        message: 'Riserva svuotata.',
+        state:
+          'Terra: G; incantesimi: nessuno; riserva: W:0 U:0 B:0 R:0 G:0; carte avversario: 6; pescata: Make It So.',
+      },
+    ];
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key: string) => (key === 'twitch-storm-log' ? JSON.stringify(oldLog) : null)),
+      setItem: vi.fn(),
+    });
+    const wrapper = mount(App);
+    await button(wrapper, 'Log').trigger('click');
+    const states = wrapper.findAll('.log-list small').map((item) => item.text());
+    expect(states).toEqual([
+      'Terra: G; incantesimi: nessuno; riserva: vuota.',
+      'Terra: G; incantesimi: Wild Growth; Overgrowth; Fertile Ground (G); Market Festival (U, R); riserva: U:10 R:1.',
+    ]);
+    expect(wrapper.text()).toContain('Terra tappata.');
+    expect(wrapper.text()).toContain('Riserva svuotata.');
+  });
+
+  it('avvisa se i log non possono essere salvati', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(() => {
+        throw new Error('Storage non disponibile');
+      }),
+    });
+    const wrapper = mount(App);
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile salvare i log');
+    await button(wrapper, 'Log').trigger('click');
+    expect(wrapper.text()).toContain('Terra tappata');
+  });
+
+  it('non sovrascrive i log salvati se non sono leggibili', async () => {
+    const setItem = vi.fn();
+    const removeItem = vi.fn();
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key: string) => (key === 'twitch-storm-log' ? '{invalid' : null)),
+      setItem,
+      removeItem,
+    });
+    const wrapper = mount(App);
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile leggere i log');
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm-log')).toBe(false);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await button(wrapper, 'Log').trigger('click');
+    await button(wrapper, 'Svuota log').trigger('click');
+    expect(removeItem).toHaveBeenCalledWith('twitch-storm-log');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    await button(wrapper, 'Mana').trigger('click');
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm-log')).toBe(true);
+    confirm.mockRestore();
   });
 });
 
