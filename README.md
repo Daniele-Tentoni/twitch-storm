@@ -7,6 +7,11 @@ Stream of Thought con le repliche pagabili dalla riserva attuale, senza riservar
 la pescata finale. Il numero non è limitato alle carte rimaste nel grimorio avversario.
 Le partite salvate con Market Festival restano compatibili, anche se non è più aggiungibile.
 
+La sezione **Log** conserva gli avvenimenti con data, ora e stato della partita. I log restano
+disponibili anche dopo una nuova partita e si cancellano solo dalla sezione stessa, previa conferma.
+Sono salvati nel browser del dispositivo: la cancellazione dei dati del sito li elimina e non
+vengono sincronizzati con altri dispositivi.
+
 ## Sviluppo
 
 Per avviare l'ambiente di sviluppo, eseguire:

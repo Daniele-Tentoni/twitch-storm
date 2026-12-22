@@ -4,6 +4,31 @@ describe('Twitch Storm', () => {
     cy.visit('/');
   });
 
+  it('usa superfici scure e mantiene leggibile il mana', () => {
+    const luminance = (color: string, opacity = 1) => {
+      const channels = color.match(/\d+/g);
+      if (!channels || channels.length < 3) throw new Error(`Colore non valido: ${color}`);
+      const linear = channels.slice(0, 3).map((value) => {
+        const channel = (Number(value) * opacity) / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+    };
+
+    cy.get('body').should('have.css', 'background-color', 'rgb(0, 0, 0)');
+    cy.get('meta[name="theme-color"]').should('have.attr', 'content', '#000000');
+    cy.get('.mana button, .pick, .pip, .tap, nav .on').each(($element) => {
+      const view = $element[0].ownerDocument.defaultView;
+      if (!view) throw new Error('Finestra dell’applicazione non disponibile');
+      const style = view.getComputedStyle($element[0]);
+      const opacity = Number(style.opacity);
+      const background = luminance(style.backgroundColor, opacity);
+      const foreground = luminance(style.color, opacity);
+      expect(background).to.be.at.most(0.1);
+      expect((foreground + 0.05) / (background + 0.05)).to.be.at.least(4.5);
+    });
+  });
+
   it('mantiene i controlli di aggiunta sopra una lista crescente di incantesimi', () => {
     cy.viewport(375, 667);
     cy.get('h1').should('not.exist');
@@ -24,8 +49,27 @@ describe('Twitch Storm', () => {
             ).to.not.equal(0);
           });
       });
-      cy.get('.aura').eq(0).contains('button', 'Rimuovi').click();
+      cy.get('.aura').eq(0).find('[aria-label^="Rimuovi "]').click();
       cy.get('.aura').should('have.length', 7);
+    });
+  });
+
+  it('mostra l’icona di rimozione accanto al nome degli incantesimi', () => {
+    cy.contains('button', '+ Wild Growth').click();
+    cy.contains('button', '+ Fertile Ground').click();
+    [320, 375, 480].forEach((width) => {
+      cy.viewport(width, 667);
+      cy.get('.aura').each(($aura) => {
+        const name = $aura.find('.aura-name > span')[0].getBoundingClientRect();
+        const button = $aura.find('.remove-aura')[0].getBoundingClientRect();
+        const icon = $aura.find('.remove-aura svg')[0].getBoundingClientRect();
+        expect(name.left - icon.right).to.be.within(0, 16);
+        expect(Math.abs(icon.top + icon.height / 2 - (name.top + name.height / 2))).to.be.at.most(
+          1,
+        );
+        expect(button.width).to.be.at.least(44);
+        expect(button.height).to.be.at.least(44);
+      });
     });
   });
 
@@ -42,7 +86,7 @@ describe('Twitch Storm', () => {
     cy.reload();
     cy.get('.mana.G b').should('have.text', '4');
     cy.contains('.aura', 'Overgrowth').should('exist');
-    cy.contains('button', 'Annulla').click();
+    cy.get('button[aria-label="Annulla"]').click();
     cy.get('.mana.G b').should('have.text', '0');
     cy.get('.mana.R b').should('have.text', '0');
   });
@@ -82,11 +126,11 @@ describe('Twitch Storm', () => {
     cy.get('.millable').should('have.text', '8 mill');
     cy.contains('button', 'Twitch').click();
     cy.get('.millable').should('have.text', '4 mill');
-    cy.contains('button', 'Annulla').click();
+    cy.get('button[aria-label="Annulla"]').click();
     cy.get('.millable').should('have.text', '8 mill');
     cy.reload();
     cy.get('.millable').should('have.text', '8 mill');
-    cy.contains('button', 'Svuota riserva').click();
+    cy.get('button[aria-label="Svuota riserva"]').click();
     cy.get('.millable').should('have.text', '0 mill');
   });
 
@@ -116,6 +160,45 @@ describe('Twitch Storm', () => {
     cy.contains('button', 'Nuova partita').click();
     cy.contains('button', 'Confermi?').click();
     cy.contains('button', 'Tappa la terra').should('be.visible');
+  });
+
+  it('conserva i log dopo una nuova partita e li cancella solo su conferma', () => {
+    cy.get('[aria-label="Terra Blu"]').click();
+    cy.contains('button', '+ Wild Growth').click();
+    cy.contains('button', 'Tappa la terra').click();
+    cy.contains('button', 'Nuova partita').click();
+    cy.contains('button', 'Confermi?').click();
+    cy.contains('button', 'Svuota log').should('not.exist');
+    cy.contains('button', 'Log').click();
+    cy.get('.log-list').should('contain', 'Terra tappata: prodotto U G.');
+    cy.get('.log-list').should('contain', 'Iniziata una nuova partita.');
+    cy.reload();
+    cy.get('.log-list').should('contain', 'Terra tappata: prodotto U G.');
+    let accept = false;
+    cy.on('window:confirm', () => accept);
+    cy.contains('button', 'Svuota log').click();
+    cy.get('.log-list').should('contain', 'Iniziata una nuova partita.');
+    cy.then(() => {
+      accept = true;
+    });
+    cy.contains('button', 'Svuota log').click();
+    cy.contains('Nessun avvenimento registrato.').should('be.visible');
+    cy.reload();
+    cy.contains('Nessun avvenimento registrato.').should('be.visible');
+  });
+
+  it('mostra nei log solo il mana rilevante', () => {
+    cy.contains('button', '+ Wild Growth').click();
+    cy.contains('button', '+ Overgrowth').click();
+    cy.contains('button', '+ Fertile Ground').click();
+    cy.contains('.aura', 'Fertile Ground').find('.slot button.G').click();
+    cy.contains('button', 'Tappa la terra').click();
+    cy.contains('button', 'Log').click();
+    const snapshot =
+      'Terra: G; incantesimi: Wild Growth; Overgrowth; Fertile Ground (G); riserva: G:5.';
+    cy.get('.log-list li').first().find('small').should('have.text', snapshot);
+    cy.reload();
+    cy.get('.log-list li').first().find('small').should('have.text', snapshot);
   });
 
   it('calcola la chiusura e aggiorna il mana mancante', () => {
