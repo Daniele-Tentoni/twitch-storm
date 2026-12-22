@@ -1,7 +1,11 @@
 describe('Twitch Storm', () => {
   beforeEach(() => {
     cy.clearLocalStorage();
-    cy.visit('/');
+    cy.visit('/', {
+      onBeforeLoad: (window) => {
+        window.localStorage.setItem('twitch-storm-settings', JSON.stringify({ locale: 'it' }));
+      },
+    });
   });
 
   it('usa superfici scure e mantiene leggibile il mana', () => {
@@ -199,6 +203,36 @@ describe('Twitch Storm', () => {
     cy.get('.log-list li').first().find('small').should('have.text', snapshot);
     cy.reload();
     cy.get('.log-list li').first().find('small').should('have.text', snapshot);
+  });
+
+  it('usa inglese per default e mantiene la lingua scelta tra ricaricamenti e nuove partite', () => {
+    cy.clearLocalStorage();
+    cy.visit('/');
+    cy.viewport(320, 568);
+    cy.get('html').should('have.attr', 'lang', 'en');
+    cy.contains('button', 'Tap the land').click();
+    cy.get('[aria-label="Settings"]').click();
+    cy.contains('label', 'Language').find('select').select('it');
+    cy.get('html').should('have.attr', 'lang', 'it');
+    cy.contains('button', 'Log').click();
+    cy.get('.log-list').should('contain', 'Terra tappata: prodotto G.');
+    cy.get('.log-list').should('contain', 'Terra: G; incantesimi: nessuno; riserva: G:1.');
+    cy.reload();
+    cy.get('html').should('have.attr', 'lang', 'it');
+    cy.get('.log-list').should('contain', 'Terra tappata: prodotto G.');
+    cy.contains('button', 'Nuova partita').click();
+    cy.contains('button', 'Confermi?').click();
+    cy.contains('button', 'Tappa la terra').should('exist');
+    cy.get('[aria-label="Impostazioni"]').click();
+    cy.contains('label', 'Lingua').find('select').select('en');
+    cy.contains('button', 'Logs').click();
+    cy.get('.log-list').should('contain', 'Land tapped: produced G.');
+    cy.get('.log-list').should('contain', 'Started a new game.');
+    cy.reload();
+    cy.get('html').should('have.attr', 'lang', 'en');
+    cy.document().then((doc) => {
+      expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth);
+    });
   });
 
   it('calcola la chiusura e aggiorna il mana mancante', () => {

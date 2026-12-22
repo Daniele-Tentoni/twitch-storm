@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { mount as mountComponent } from '@vue/test-utils';
 import App from './App.vue';
+import { createAppI18n } from './i18n';
 
+const mount = (component: typeof App) =>
+  mountComponent(component, { global: { plugins: [createAppI18n('it')] } });
 type Wrapper = ReturnType<typeof mount>;
 const button = (wrapper: Wrapper, text: string) => {
   const found = wrapper.findAll('button').find((b) => b.text().includes(text));
@@ -150,6 +153,61 @@ describe('riserva di mana', () => {
     await wrapper.get('[aria-label="Annulla"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('1');
   });
+
+  it('protegge una partita non leggibile fino alla conferma di una nuova partita', async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key: string) => (key === 'twitch-storm' ? '{invalid' : null)),
+      setItem,
+    });
+    const wrapper = mount(App);
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile leggere la partita');
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm')).toBe(false);
+    await button(wrapper, 'Nuova partita').trigger('click');
+    await button(wrapper, 'Confermi?').trigger('click');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm')).toBe(true);
+  });
+
+  it('segnala gli errori di salvataggio della partita e si riprende dopo un nuovo tentativo', async () => {
+    const data = new Map<string, string>();
+    let fail = true;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key === 'twitch-storm' && fail) throw new Error('Storage unavailable');
+        data.set(key, value);
+      },
+    });
+    const wrapper = mount(App);
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile salvare la partita');
+    fail = false;
+    await wrapper.get('[aria-label="Aggiungi Verde"]').trigger('click');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(JSON.parse(data.get('twitch-storm') ?? '{}').pool.G).toBe(2);
+  });
+
+  it('mantiene aperta la conferma per tre secondi dopo ogni nuova richiesta', async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mount(App);
+      await button(wrapper, 'Nuova partita').trigger('click');
+      vi.advanceTimersByTime(1000);
+      await button(wrapper, 'Confermi?').trigger('click');
+      vi.advanceTimersByTime(1500);
+      await button(wrapper, 'Nuova partita').trigger('click');
+      vi.advanceTimersByTime(1000);
+      expect(button(wrapper, 'Confermi?').exists()).toBe(true);
+      vi.advanceTimersByTime(2000);
+      await wrapper.vm.$nextTick();
+      expect(button(wrapper, 'Nuova partita').exists()).toBe(true);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('log degli avvenimenti', () => {
@@ -267,8 +325,8 @@ describe('log degli avvenimenti', () => {
   it('avvisa se i log non possono essere salvati', async () => {
     vi.stubGlobal('localStorage', {
       getItem: vi.fn(() => null),
-      setItem: vi.fn(() => {
-        throw new Error('Storage non disponibile');
+      setItem: vi.fn((key: string) => {
+        if (key === 'twitch-storm-log') throw new Error('Storage non disponibile');
       }),
     });
     const wrapper = mount(App);
@@ -299,6 +357,116 @@ describe('log degli avvenimenti', () => {
     await button(wrapper, 'Tappa la terra').trigger('click');
     expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm-log')).toBe(true);
     confirm.mockRestore();
+  });
+
+  it('mantiene i log se la cancellazione dal browser fallisce', async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+      removeItem: () => {
+        throw new Error('Storage unavailable');
+      },
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const wrapper = mount(App);
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    await button(wrapper, 'Log').trigger('click');
+    const saved = data.get('twitch-storm-log');
+    await button(wrapper, 'Svuota log').trigger('click');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile eliminare i log');
+    expect(wrapper.text()).toContain('Terra tappata');
+    expect(data.get('twitch-storm-log')).toBe(saved);
+    confirm.mockRestore();
+  });
+});
+
+describe('impostazioni della lingua', () => {
+  it('usa inglese per default e conserva la lingua scelta anche dopo una nuova partita', async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    });
+    const mountEnglish = () => mountComponent(App, { global: { plugins: [createAppI18n()] } });
+    const wrapper = mountEnglish();
+    expect(document.documentElement.lang).toBe('en');
+    await button(wrapper, 'Tap the land').trigger('click');
+    await wrapper.get('[aria-label="Add Blue"]').trigger('click');
+    await button(wrapper, 'Finish').trigger('click');
+    await wrapper.get('select').setValue('1');
+    await wrapper.get('[aria-label="Settings"]').trigger('click');
+    await wrapper.get('select').setValue('it');
+    expect(document.documentElement.lang).toBe('it');
+    expect(JSON.parse(data.get('twitch-storm-settings') ?? '{}')).toEqual({ locale: 'it' });
+    await button(wrapper, 'Log').trigger('click');
+    expect(wrapper.text()).toContain('Terra tappata: prodotto G.');
+    expect(wrapper.text()).toContain('Terra: G; incantesimi: nessuno; riserva: G:1.');
+    expect(wrapper.text()).toContain('Aggiunto 1 mana Blu.');
+    expect(wrapper.text()).toContain('Pescata finale: Deep Analysis in flashback (+3 vite).');
+    await button(wrapper, 'Nuova partita').trigger('click');
+    await button(wrapper, 'Confermi?').trigger('click');
+    wrapper.unmount();
+
+    const restored = mountEnglish();
+    expect(document.documentElement.lang).toBe('it');
+    expect(button(restored, 'Tappa la terra').exists()).toBe(true);
+    await restored.get('[aria-label="Impostazioni"]').trigger('click');
+    await restored.get('select').setValue('en');
+    await button(restored, 'Logs').trigger('click');
+    expect(restored.text()).toContain('Land tapped: produced G.');
+    expect(restored.text()).toContain('Land: G; enchantments: none; pool: G:1.');
+    expect(restored.text()).toContain('Added 1 Blue mana.');
+    expect(restored.text()).toContain('Final draw: Deep Analysis in flashback (+3 life).');
+    expect(restored.text()).toContain('Started a new game.');
+    restored.unmount();
+    const englishAgain = mountEnglish();
+    expect(document.documentElement.lang).toBe('en');
+    await button(englishAgain, 'Mana').trigger('click');
+    expect(button(englishAgain, 'Tap the land').exists()).toBe(true);
+  });
+
+  it('segnala impostazioni non leggibili e permette di sostituirle', async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key: string) => (key === 'twitch-storm-settings' ? '{"locale":"fr"}' : null)),
+      setItem,
+    });
+    const wrapper = mountComponent(App, { global: { plugins: [createAppI18n()] } });
+    expect(wrapper.get('[role="alert"]').text()).toContain('Could not read saved settings');
+    expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm-settings')).toBe(false);
+    await wrapper.get('[aria-label="Settings"]').trigger('click');
+    await wrapper.get('select').setValue('it');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(setItem).toHaveBeenCalledWith('twitch-storm-settings', '{"locale":"it"}');
+  });
+
+  it('avvisa se non riesce a salvare la lingua', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn(() => null),
+      setItem: vi.fn((key: string) => {
+        if (key === 'twitch-storm-settings') throw new Error('Storage unavailable');
+      }),
+    });
+    const wrapper = mountComponent(App, { global: { plugins: [createAppI18n()] } });
+    await wrapper.get('[aria-label="Settings"]').trigger('click');
+    await wrapper.get('select').setValue('it');
+    expect(wrapper.get('[role="alert"]').text()).toContain('Impossibile salvare le impostazioni');
+    expect(document.documentElement.lang).toBe('it');
+  });
+
+  it('segnala quando lo storage non è disponibile e non finge di aver salvato', async () => {
+    vi.stubGlobal('localStorage', undefined);
+    const wrapper = mountComponent(App, { global: { plugins: [createAppI18n()] } });
+    const alerts = () => wrapper.findAll('[role="alert"]').map((alert) => alert.text());
+    expect(alerts().some((text) => text.includes('Could not read the saved game'))).toBe(true);
+    expect(alerts().some((text) => text.includes('Could not read saved logs'))).toBe(true);
+    expect(alerts().some((text) => text.includes('Could not read saved settings'))).toBe(true);
+    await wrapper.get('[aria-label="Settings"]').trigger('click');
+    await wrapper.get('select').setValue('it');
+    expect(alerts().some((text) => text.includes('Impossibile salvare le impostazioni'))).toBe(
+      true,
+    );
   });
 });
 

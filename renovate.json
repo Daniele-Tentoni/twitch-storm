@@ -1,0 +1,33 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "ignoreTests": false,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "description": "Allow only minor npm updates, except vulnerability fixes",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": [
+        "patch",
+        "pinDigest",
+        "digest",
+        "lockFileMaintenance",
+        "lockfileUpdate",
+        "rollback",
+        "bump"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Automerge GitHub Actions updates after tests",
+      "matchManagers": ["github-actions"],
+      "automerge": true
+    }
+  ]
+}
