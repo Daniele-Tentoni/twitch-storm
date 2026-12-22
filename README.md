@@ -12,6 +12,14 @@ disponibili anche dopo una nuova partita e si cancellano solo dalla sezione stes
 Sono salvati nel browser del dispositivo: la cancellazione dei dati del sito li elimina e non
 vengono sincronizzati con altri dispositivi.
 
+Nella sezione **Impostazioni** è possibile scegliere tra inglese (predefinito) e italiano.
+La scelta è salvata nel browser, separatamente dalla partita, e viene mantenuta anche iniziandone
+una nuova. I nuovi log si adattano alla lingua selezionata; gli eventi registrati prima di questa
+funzione mantengono il testo originale.
+
+Anche la partita è salvata nel browser tramite VueUse. Se i dati della partita non sono leggibili,
+l'app avvisa e non li sovrascrive fino alla conferma di una nuova partita.
+
 ## Sviluppo
 
 Per avviare l'ambiente di sviluppo, eseguire:
@@ -36,3 +44,21 @@ npm run format:check
 ```
 
 Il controllo della formattazione, i test e la build vengono eseguiti automaticamente per ogni pull request.
+I test Cypress vengono eseguiti in parallelo su Chrome, Edge e Firefox. Safari non è supportato
+direttamente da Cypress; il supporto WebKit è sperimentale.
+
+## Aggiornamento delle dipendenze
+
+Renovate apre PR per gli aggiornamenti minor npm e per le correzioni di sicurezza, anche
+quando queste richiedono un aggiornamento patch o major. Le correzioni di sicurezza e gli
+aggiornamenti delle GitHub Actions sono configurati per il merge automatico dopo i test.
+
+Per attivare il servizio, installare Renovate sul repository. Abilitare anche gli avvisi
+di vulnerabilità GitHub e consentirne la lettura a Renovate per rilevare le vulnerabilità
+delle dipendenze transitive: gli avvisi OSV configurati coprono solo le dipendenze dirette.
+
+Proteggere il branch `main` richiedendo il controllo `test` del workflow: senza questa
+protezione non è garantito che il workflow previsto sia stato completato prima del merge.
+Con questa protezione, Renovate esegue il merge durante una sua successiva esecuzione:
+non è necessariamente immediato. L'automazione nativa di GitHub è disabilitata nella
+configurazione per evitare merge anticipati in assenza di controlli obbligatori.

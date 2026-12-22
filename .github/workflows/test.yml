@@ -5,11 +5,18 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      CYPRESS_INSTALL_BINARY: '0'
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -22,9 +29,41 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  cypress:
+    name: Cypress (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      BROWSER: none
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge, firefox]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
       - uses: cypress-io/github-action@v7.4.11
         with:
-          install: false
-          start: npm run dev -- --host 127.0.0.1
+          browser: ${{ matrix.browser }}
+          start: npm run dev -- --host 127.0.0.1 --strictPort
           wait-on: http://127.0.0.1:5173
-          command: npm run test:e2e
+
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    if: ${{ always() && !cancelled() }}
+    needs: [checks, cypress]
+    steps:
+      - name: Require all checks to pass
+        env:
+          CHECKS_RESULT: ${{ needs.checks.result }}
+          CYPRESS_RESULT: ${{ needs.cypress.result }}
+        run: |
+          echo "Checks: $CHECKS_RESULT; Cypress: $CYPRESS_RESULT"
+          [[ "$CHECKS_RESULT" == "success" && "$CYPRESS_RESULT" == "success" ]]

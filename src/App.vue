@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { reactive, computed, ref, watch } from 'vue';
-import { Undo2, Trash2 } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
+import { useStorage, useTimeoutFn } from '@vueuse/core';
+import { Undo2, Trash2, Settings } from '@lucide/vue';
+import { useI18n } from 'vue-i18n';
+import { isLocale } from './i18n';
 const C = ['W', 'U', 'B', 'R', 'G'] as const;
 type Color = (typeof C)[number];
 type AuraType = 'wild' | 'sprawl' | 'fertile' | 'overgrowth' | 'market';
@@ -11,13 +14,86 @@ type Game = {
   auras: Aura[];
   pool: Pool;
   history: Pool[];
-  tab: 'mana' | 'mill' | 'logs';
+  tab: 'mana' | 'mill' | 'logs' | 'settings';
   cards: number | string;
   finisher: number;
 };
 type AuraDefinition = { name: string; slots: number; fixed?: Color; locked?: boolean };
-type LogEntry = { time: string; message: string; state: string };
-const NAME: Record<Color, string> = { W: 'Bianco', U: 'Blu', B: 'Nero', R: 'Rosso', G: 'Verde' };
+const LOG_EVENTS = [
+  'started',
+  'cards',
+  'finisher',
+  'addAura',
+  'removeAura',
+  'base',
+  'auraColor',
+  'tap',
+  'addMana',
+  'removeMana',
+  'pay',
+  'undo',
+  'clearPool',
+  'newGame',
+] as const;
+type LogEvent = (typeof LOG_EVENTS)[number];
+type LogTranslation = {
+  event: LogEvent;
+  params: Record<string, string | number>;
+  snapshot: { base: string; auras: string; pool: string };
+};
+type LogEntry = { time: string; message: string; state: string; translation?: LogTranslation };
+const { t, locale } = useI18n({ useScope: 'global' });
+const SETTINGS_KEY = 'twitch-storm-settings';
+const settingsError = ref<'readError' | 'writeError' | ''>('');
+let settingsReady = false;
+let settingsWriteAttempted = false;
+// useStorage returns an unbound ref when browser storage is unavailable.
+let settingsStorageBound = false;
+const settings = useStorage(
+  SETTINGS_KEY,
+  { locale: isLocale(locale.value) ? locale.value : 'en' },
+  undefined,
+  {
+    writeDefaults: false,
+    listenToStorageChanges: false,
+    flush: 'sync',
+    serializer: {
+      read: (raw) => {
+        const saved: unknown = JSON.parse(raw);
+        if (
+          typeof saved !== 'object' ||
+          saved === null ||
+          !('locale' in saved) ||
+          !isLocale(saved.locale)
+        )
+          throw new Error('Invalid settings');
+        return { locale: saved.locale };
+      },
+      write: (value) => {
+        settingsStorageBound = true;
+        if (settingsReady) settingsWriteAttempted = true;
+        return JSON.stringify(value);
+      },
+    },
+    onError: () => (settingsError.value = settingsReady ? 'writeError' : 'readError'),
+  },
+);
+settingsReady = true;
+if (!settingsStorageBound && !settingsError.value) settingsError.value = 'readError';
+locale.value = settings.value.locale;
+watch(locale, (language) => (document.documentElement.lang = language), { immediate: true });
+const setLanguage = (event: Event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement) || !isLocale(target.value)) {
+    settingsError.value = 'readError';
+    return;
+  }
+  locale.value = target.value;
+  settingsError.value = '';
+  settingsWriteAttempted = false;
+  settings.value = { locale: target.value };
+  if (!settingsWriteAttempted && !settingsError.value) settingsError.value = 'writeError';
+};
 const AURAS: Record<AuraType, AuraDefinition> = {
   wild: { name: 'Wild Growth', slots: 1, fixed: 'G' },
   fertile: { name: 'Fertile Ground', slots: 1 },
@@ -42,15 +118,50 @@ const fresh = (): Game => ({
   cards: 40,
   finisher: 0,
 });
-let saved: Partial<Game> = {};
-try {
-  saved = JSON.parse(localStorage.getItem('twitch-storm') || '{}') || {};
-} catch {}
-const s = reactive<Game>({ ...fresh(), ...saved });
+const gameError = ref<'gameRead' | 'gameWrite' | ''>('');
+let gameReady = false;
+let gameReadable = true;
+let gameStorageBound = false;
+const game = useStorage<Game>('twitch-storm', fresh(), undefined, {
+  writeDefaults: false,
+  listenToStorageChanges: false,
+  eventFilter: (invoke) => {
+    if (gameReadable) invoke();
+  },
+  serializer: {
+    read: (raw) => {
+      const saved: unknown = JSON.parse(raw);
+      if (saved !== null && (typeof saved !== 'object' || Array.isArray(saved)))
+        throw new Error('Invalid game');
+      return { ...fresh(), ...saved };
+    },
+    write: (value) => {
+      gameStorageBound = true;
+      if (gameReady) gameError.value = '';
+      return JSON.stringify(value);
+    },
+  },
+  onError: () => {
+    if (!gameReady) {
+      gameReadable = false;
+      gameError.value = 'gameRead';
+    } else {
+      gameError.value = 'gameWrite';
+    }
+  },
+});
+gameReady = true;
+if (!gameStorageBound) {
+  gameReadable = false;
+  gameError.value = 'gameRead';
+}
+const s = game.value;
 const LOG_KEY = 'twitch-storm-log';
-const logs = ref<LogEntry[]>([]);
-const logError = ref('');
+const logError = ref<'logRead' | 'logWrite' | 'logDelete' | ''>('');
 let logReadable = true;
+let logReady = false;
+let skipLogWrite = false;
+let logStorageBound = false;
 const compactLogState = (state: string) => {
   for (const aura of Object.values(AURAS)) {
     if (aura.fixed) {
@@ -75,25 +186,38 @@ const isLogEntry = (entry: unknown): entry is LogEntry =>
   typeof entry.message === 'string' &&
   'state' in entry &&
   typeof entry.state === 'string';
-try {
-  const stored: unknown = JSON.parse(localStorage.getItem(LOG_KEY) || '[]');
-  if (!Array.isArray(stored) || !stored.every(isLogEntry)) throw new Error('Log non valido');
-  logs.value = stored.map((entry) => ({ ...entry, state: compactLogState(entry.state) }));
-} catch {
-  logReadable = false;
-  logError.value =
-    'Impossibile leggere i log salvati: non saranno sovrascritti. Puoi eliminarli dalla sezione Log.';
-}
-watch(
-  s,
-  () => {
-    try {
-      localStorage.setItem('twitch-storm', JSON.stringify(s));
-    } catch {}
+const logs = useStorage<LogEntry[]>(LOG_KEY, [], undefined, {
+  writeDefaults: false,
+  listenToStorageChanges: false,
+  flush: 'sync',
+  eventFilter: (invoke) => {
+    if (logReadable && !skipLogWrite) invoke();
   },
-  { deep: true },
-);
-
+  serializer: {
+    read: (raw) => {
+      const stored: unknown = JSON.parse(raw);
+      if (!Array.isArray(stored) || !stored.every(isLogEntry)) throw new Error('Invalid log');
+      return stored.map((entry) => ({ ...entry, state: compactLogState(entry.state) }));
+    },
+    write: (value) => {
+      logStorageBound = true;
+      return JSON.stringify(value);
+    },
+  },
+  onError: () => {
+    if (!logReady) {
+      logReadable = false;
+      logError.value = 'logRead';
+    } else {
+      logError.value = 'logWrite';
+    }
+  },
+});
+logReady = true;
+if (!logStorageBound) {
+  logReadable = false;
+  logError.value = 'logRead';
+}
 const produced = computed(() => [s.base, ...s.auras.flatMap((a) => a.colors)]);
 const total = computed(() => C.reduce((n, c) => n + s.pool[c], 0));
 const millable = computed(() =>
@@ -104,48 +228,102 @@ const millable = computed(() =>
 const poolText = (pool: Pool) =>
   C.filter((c) => pool[c] !== 0)
     .map((c) => `${c}:${pool[c]}`)
-    .join(' ') || 'vuota';
-const logEvent = (message: string) => {
+    .join(' ');
+const finisherName = (index: number) => (index === 1 ? t('finish.flashback') : FIN[index].name);
+const isLogTranslation = (value: unknown): value is LogTranslation => {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('event' in value) ||
+    !LOG_EVENTS.some((event) => event === value.event) ||
+    !('params' in value) ||
+    typeof value.params !== 'object' ||
+    value.params === null ||
+    !Object.values(value.params).every(
+      (param) => typeof param === 'string' || typeof param === 'number',
+    ) ||
+    !('snapshot' in value) ||
+    typeof value.snapshot !== 'object' ||
+    value.snapshot === null
+  )
+    return false;
+  const snapshot = value.snapshot;
+  return (
+    'base' in snapshot &&
+    typeof snapshot.base === 'string' &&
+    'auras' in snapshot &&
+    typeof snapshot.auras === 'string' &&
+    'pool' in snapshot &&
+    typeof snapshot.pool === 'string' &&
+    (value.event !== 'finisher' ||
+      ('index' in value.params &&
+        typeof value.params.index === 'number' &&
+        Number.isInteger(value.params.index) &&
+        value.params.index >= 0 &&
+        value.params.index < FIN.length))
+  );
+};
+const logMessage = (data: LogTranslation) => {
+  const params = { ...data.params };
+  if (
+    (data.event === 'addMana' || data.event === 'removeMana') &&
+    C.some((c) => c === params.color)
+  )
+    params.color = t(`colors.${params.color}`);
+  if (data.event === 'finisher' && typeof params.index === 'number')
+    params.name = finisherName(params.index);
+  return t(`logs.${data.event}`, params);
+};
+const logState = (data: LogTranslation) =>
+  t('logs.state', {
+    base: data.snapshot.base,
+    auras: data.snapshot.auras || t('logs.noAuras'),
+    pool: data.snapshot.pool || t('logs.emptyPool'),
+  });
+const logEvent = (event: LogEvent, params: Record<string, string | number> = {}) => {
   const auras = s.auras
     .map((a) => {
       const definition = AURAS[a.type];
       return definition.fixed ? definition.name : `${definition.name} (${a.colors.join(', ')})`;
     })
     .join('; ');
+  const translation: LogTranslation = {
+    event,
+    params,
+    snapshot: { base: s.base, auras, pool: poolText(s.pool) },
+  };
+  if (logReadable) logError.value = '';
   logs.value.push({
     time: new Date().toISOString(),
-    message,
-    state: `Terra: ${s.base}; incantesimi: ${auras || 'nessuno'}; riserva: ${poolText(s.pool)}.`,
+    message: logMessage(translation),
+    state: logState(translation),
+    translation,
   });
-  if (!logReadable) return;
-  try {
-    localStorage.setItem(LOG_KEY, JSON.stringify(logs.value));
-    logError.value = '';
-  } catch {
-    logError.value = 'Impossibile salvare i log: potrebbero andare persi alla chiusura dell’app.';
-  }
 };
 const ensureLogStarted = () => {
-  if (!logs.value.length) logEvent('Inizio registrazione.');
+  if (!logs.value.length) logEvent('started');
 };
 const clearLogs = () => {
-  if (!window.confirm('Vuoi eliminare definitivamente tutti i log?')) return;
+  if (!window.confirm(t('logs.confirm'))) return;
   try {
     localStorage.removeItem(LOG_KEY);
+    // Clear the ref without recreating the deleted storage key.
+    skipLogWrite = true;
     logs.value = [];
-    logReadable = true;
-    logError.value = '';
+    skipLogWrite = false;
+    logReadable = logStorageBound;
+    logError.value = logStorageBound ? '' : 'logWrite';
   } catch {
-    logError.value = 'Impossibile eliminare i log salvati.';
+    logError.value = 'logDelete';
   }
 };
 const logCards = () => {
   ensureLogStarted();
-  logEvent(`Carte nel grimorio avversario: ${s.cards}.`);
+  logEvent('cards', { cards: s.cards });
 };
 const logFinisher = () => {
   ensureLogStarted();
-  logEvent(`Pescata finale: ${FIN[s.finisher].name}.`);
+  logEvent('finisher', { index: s.finisher });
 };
 const remember = () => {
   ensureLogStarted();
@@ -156,39 +334,45 @@ const add = (type: AuraType) => {
   ensureLogStarted();
   const a = AURAS[type];
   s.auras.push({ type, colors: Array(a.slots).fill(a.fixed || 'U') });
-  logEvent(`Aggiunto ${a.name} alla terra.`);
+  logEvent('addAura', { name: a.name });
 };
 const removeAura = (index: number) => {
   ensureLogStarted();
   const aura = s.auras[index];
   s.auras.splice(index, 1);
-  logEvent(`Rimosso ${AURAS[aura.type].name} #${index + 1} dalla terra.`);
+  logEvent('removeAura', { name: AURAS[aura.type].name, index: index + 1 });
 };
 const setBase = (color: Color) => {
   if (s.base === color) return;
   ensureLogStarted();
   const previous = s.base;
   s.base = color;
-  logEvent(`Colore base della terra: ${previous} → ${color}.`);
+  logEvent('base', { previous, color });
 };
 const setAuraColor = (aura: Aura, index: number, slot: number, color: Color) => {
   const previous = aura.colors[slot];
   if (previous === color) return;
   ensureLogStarted();
   aura.colors[slot] = color;
-  logEvent(`${AURAS[aura.type].name} #${index + 1}, colore ${slot + 1}: ${previous} → ${color}.`);
+  logEvent('auraColor', {
+    name: AURAS[aura.type].name,
+    index: index + 1,
+    slot: slot + 1,
+    previous,
+    color,
+  });
 };
 const tap = () => {
   remember();
   produced.value.forEach((c) => s.pool[c]++);
-  logEvent(`Terra tappata: prodotto ${produced.value.join(' ')}.`);
+  logEvent('tap', { produced: produced.value.join(' ') });
   navigator.vibrate?.(30);
 };
 const change = (c: Color, d: number) => {
   if (s.pool[c] + d < 0) return;
   remember();
   s.pool[c] += d;
-  logEvent(`${d > 0 ? 'Aggiunto' : 'Rimosso'} 1 mana ${NAME[c]}.`);
+  logEvent(d > 0 ? 'addMana' : 'removeMana', { color: c });
 };
 const canPay = (generic: number) => s.pool.U >= 1 && total.value >= generic + 1;
 const pay = (generic: number, name: string) => {
@@ -200,41 +384,42 @@ const pay = (generic: number, name: string) => {
     s.pool[c] -= n;
     generic -= n;
   }
-  logEvent(`Pagato ${name}: ${cost} + U.`);
+  logEvent('pay', { name, cost });
 };
 const undo = () => {
   const p = s.history.pop();
   if (p) {
     ensureLogStarted();
     s.pool = p;
-    logEvent('Annullata l’ultima modifica alla riserva.');
+    logEvent('undo');
   }
 };
 const clear = () => {
   remember();
   s.pool = empty();
-  logEvent('Svuotata la riserva di mana.');
+  logEvent('clearPool');
 };
 const newGame = () => {
   ensureLogStarted();
+  gameReadable = gameStorageBound;
+  gameError.value = gameStorageBound ? '' : 'gameRead';
   Object.assign(s, fresh());
-  logEvent('Iniziata una nuova partita.');
+  logEvent('newGame');
 };
-let armed = reactive({ on: false });
+const armed = ref(false);
+const { start: startResetTimeout } = useTimeoutFn(() => (armed.value = false), 3000, {
+  immediate: false,
+});
 const askReset = () => {
-  if (armed.on) newGame();
-  armed.on = !armed.on;
-  setTimeout(() => (armed.on = false), 3000);
+  if (armed.value) newGame();
+  armed.value = !armed.value;
+  startResetTimeout();
 };
 
-const FIN: { name: string; cost: number; note?: string }[] = [
+const FIN: { name: string; cost: number }[] = [
   { name: 'Deep Analysis', cost: 4 },
-  { name: 'Deep Analysis in flashback (+3 vite)', cost: 2 },
-  {
-    name: 'Make It So',
-    cost: 4,
-    note: 'Serve anche un tuo permanente da stappare come bersaglio (la terra va benissimo).',
-  },
+  { name: 'Deep Analysis', cost: 2 },
+  { name: 'Make It So', cost: 4 },
 ];
 const calc = computed(() => {
   const cards = Math.max(0, Math.floor(Number(s.cards) || 0));
@@ -257,36 +442,48 @@ const calc = computed(() => {
 </script>
 
 <template>
-  <p v-if="logError" class="log-error" role="alert">{{ logError }}</p>
+  <p v-if="gameError" class="log-error" role="alert">{{ t(`errors.${gameError}`) }}</p>
+  <p v-if="logError" class="log-error" role="alert">{{ t(`errors.${logError}`) }}</p>
+  <p v-if="settingsError" class="log-error" role="alert">{{ t(`settings.${settingsError}`) }}</p>
   <main v-if="s.tab === 'mana'">
     <section class="pool">
       <p class="millable" aria-live="polite">{{ millable }} mill</p>
       <div class="colors">
         <div v-for="c in C" :key="c" :class="['mana', c]">
-          <button :aria-label="'Aggiungi ' + NAME[c]" @click="change(c, 1)">
+          <button :aria-label="t('mana.add', { color: t(`colors.${c}`) })" @click="change(c, 1)">
             <small>{{ c }}</small><b>{{ s.pool[c] }}</b>
           </button>
-          <button :aria-label="'Togli ' + NAME[c]" @click="change(c, -1)">−</button>
+          <button
+            :aria-label="t('mana.remove', { color: t(`colors.${c}`) })"
+            @click="change(c, -1)"
+          >
+            −
+          </button>
         </div>
       </div>
       <div class="row pool-actions">
-        <button aria-label="Annulla" title="Annulla" :disabled="!s.history.length" @click="undo">
+        <button
+          :aria-label="t('mana.undo')"
+          :title="t('mana.undo')"
+          :disabled="!s.history.length"
+          @click="undo"
+        >
           <Undo2 :size="20" aria-hidden="true" />
         </button>
-        <button aria-label="Svuota riserva" title="Svuota riserva" @click="clear">
+        <button :aria-label="t('mana.clear')" :title="t('mana.clear')" @click="clear">
           <Trash2 :size="20" aria-hidden="true" />
         </button>
       </div>
     </section>
 
     <div class="land-base">
-      <span>Terra</span>
-      <span role="group" aria-label="Colore della terra">
+      <span>{{ t('mana.land') }}</span>
+      <span role="group" :aria-label="t('mana.landColor')">
         <button
           v-for="c in C"
           :key="c"
           :class="['pick', c, { on: s.base === c }]"
-          :aria-label="'Terra ' + NAME[c]"
+          :aria-label="t('mana.landChoice', { color: t(`colors.${c}`) })"
           :aria-pressed="s.base === c"
           @click="setBase(c)"
         >
@@ -296,20 +493,20 @@ const calc = computed(() => {
     </div>
 
     <button class="tap" @click="tap">
-      Tappa la terra
+      {{ t('mana.tap') }}
       <span
         ><i v-for="(c, i) in produced" :key="i" :class="['pip', c]">{{ c }}</i></span
       >
     </button>
 
-    <h2>Paga e stappa</h2>
+    <h2>{{ t('mana.untap') }}</h2>
     <div class="row untap">
       <button v-for="[n, g] in UNTAP" :key="n" :disabled="!canPay(g)" @click="pay(g, n)">
         {{ n }}<br /><small>{{ g }} + U</small>
       </button>
     </div>
 
-    <h2>Incantesimi</h2>
+    <h2>{{ t('mana.enchantments') }}</h2>
     <div class="row wrap">
       <button v-for="k in AURA_CHOICES" :key="k" @click="add(k)">+ {{ AURAS[k].name }}</button>
     </div>
@@ -317,8 +514,8 @@ const calc = computed(() => {
       <div class="aura-name">
         <button
           class="ghost remove-aura"
-          :aria-label="`Rimuovi ${AURAS[a.type].name} #${i + 1}`"
-          :title="`Rimuovi ${AURAS[a.type].name}`"
+          :aria-label="t('mana.removeAura', { name: AURAS[a.type].name, index: i + 1 })"
+          :title="t('mana.removeAuraTitle', { name: AURAS[a.type].name })"
           @click="removeAura(i)"
         >
           <Trash2 :size="20" aria-hidden="true" />
@@ -336,16 +533,14 @@ const calc = computed(() => {
             {{ c }}
           </button>
         </span>
-        <small v-if="AURAS[a.type].locked"
-          >Scegli il colore quando entra. Richiede una Foresta.</small
-        >
+        <small v-if="AURAS[a.type].locked">{{ t('mana.sprawlNote') }}</small>
       </template>
     </div>
   </main>
 
   <main v-else-if="s.tab === 'mill'">
     <label
-      >Carte nel grimorio avversario
+      >{{ t('finish.cards') }}
       <input
         v-model="s.cards"
         type="number"
@@ -356,55 +551,84 @@ const calc = computed(() => {
       />
     </label>
     <label
-      >Come lo fai pescare
+      >{{ t('finish.draw') }}
       <select v-model="s.finisher" @focus="ensureLogStarted" @change="logFinisher">
-        <option v-for="(f, i) in FIN" :key="f.name" :value="i">{{ f.name }}</option>
+        <option v-for="(f, i) in FIN" :key="i" :value="i">{{ finisherName(i) }}</option>
       </select>
     </label>
     <section class="pool result">
       <p class="total">
-        <b>{{ calc.need }}</b> mana totali
+        <b>{{ calc.need }}</b> {{ t('finish.total') }}
       </p>
-      <p>di cui almeno <i class="pip U">U</i> × {{ calc.blue }}</p>
+      <p>{{ t('finish.atLeast') }} <i class="pip U">U</i> × {{ calc.blue }}</p>
       <p v-if="calc.copies">
-        Stream of Thought: {{ calc.mill }} mana, replicate pagato {{ calc.copies - 1 }} volte.
+        {{ t('finish.replicate', { mana: calc.mill, copies: calc.copies - 1 }) }}
       </p>
-      <p v-else>Non serve millare: basta farlo pescare.</p>
-      <p>{{ calc.fin.name }}: {{ calc.fin.cost }} mana, bersaglia l’avversario.</p>
-      <p v-if="calc.fin.note">{{ calc.fin.note }}</p>
-      <p>Equivale a {{ calc.taps }} tappate della terra attuale (esclusi i costi per stapparla).</p>
+      <p v-else>{{ t('finish.noMill') }}</p>
+      <p>{{ t('finish.spell', { name: finisherName(s.finisher), cost: calc.fin.cost }) }}</p>
+      <p v-if="s.finisher === 2">{{ t('finish.note') }}</p>
+      <p>{{ t('finish.taps', { taps: calc.taps }) }}</p>
       <p class="status">
         {{
           calc.missing || calc.missingU
-            ? `Mancano ${calc.missing} mana totali, ${calc.missingU} blu`
-            : 'Hai il mana per chiudere'
+            ? t('finish.missing', { mana: calc.missing, blue: calc.missingU })
+            : t('finish.ready')
         }}
       </p>
     </section>
-    <small>Gli basta 1 carta rimasta: deve pescarne 2, quindi perde.</small>
+    <small>{{ t('finish.explanation') }}</small>
   </main>
 
-  <main v-else>
-    <h2>Log degli avvenimenti</h2>
-    <button @click="clearLogs">Svuota log</button>
-    <p v-if="!logs.length" class="log-empty">Nessun avvenimento registrato.</p>
+  <main v-else-if="s.tab === 'logs'">
+    <h2>{{ t('logs.title') }}</h2>
+    <button @click="clearLogs">{{ t('logs.clear') }}</button>
+    <p v-if="!logs.length" class="log-empty">{{ t('logs.empty') }}</p>
     <ol v-else class="log-list">
       <li v-for="(entry, i) in [...logs].reverse()" :key="logs.length - i">
-        <time :datetime="entry.time">{{ new Date(entry.time).toLocaleString('it-IT') }}</time>
-        <p>{{ entry.message }}</p>
-        <small>{{ entry.state }}</small>
+        <time :datetime="entry.time">{{
+          new Date(entry.time).toLocaleString(locale === 'it' ? 'it-IT' : 'en-US')
+        }}</time>
+        <p>
+          {{ isLogTranslation(entry.translation) ? logMessage(entry.translation) : entry.message }}
+        </p>
+        <small>{{
+          isLogTranslation(entry.translation) ? logState(entry.translation) : entry.state
+        }}</small>
       </li>
     </ol>
   </main>
 
+  <main v-else>
+    <h2>{{ t('settings.title') }}</h2>
+    <label>
+      {{ t('settings.language') }}
+      <select :value="locale" @change="setLanguage">
+        <option value="en">{{ t('settings.english') }}</option>
+        <option value="it">{{ t('settings.italian') }}</option>
+      </select>
+    </label>
+  </main>
+
   <footer>
-    <button class="ghost" @click="askReset">{{ armed.on ? 'Confermi?' : 'Nuova partita' }}</button>
+    <button class="ghost" @click="askReset">
+      {{ armed ? t('confirmGame') : t('newGame') }}
+    </button>
   </footer>
 
   <nav>
     <button :class="{ on: s.tab === 'mana' }" @click="s.tab = 'mana'">Mana</button>
-    <button :class="{ on: s.tab === 'mill' }" @click="s.tab = 'mill'">Chiusura</button>
-    <button :class="{ on: s.tab === 'logs' }" @click="s.tab = 'logs'">Log</button>
+    <button :class="{ on: s.tab === 'mill' }" @click="s.tab = 'mill'">
+      {{ t('finish.title') }}
+    </button>
+    <button :class="{ on: s.tab === 'logs' }" @click="s.tab = 'logs'">{{ t('logs.tab') }}</button>
+    <button
+      :class="{ on: s.tab === 'settings' }"
+      :aria-label="t('settings.title')"
+      :title="t('settings.title')"
+      @click="s.tab = 'settings'"
+    >
+      <Settings :size="20" aria-hidden="true" />
+    </button>
   </nav>
 </template>
 
