@@ -22,6 +22,9 @@ l'app avvisa e non li sovrascrive fino alla conferma di una nuova partita.
 
 ## Sviluppo
 
+È richiesto Node.js 24.15 o superiore nella versione 24, oppure Node.js 26 o superiore.
+Node.js 25 non è supportato dalle dipendenze.
+
 Per avviare l'ambiente di sviluppo, eseguire:
 
 ```
