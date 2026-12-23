@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useStorage, useTimeoutFn } from '@vueuse/core';
-import { Undo2, Trash2, Settings } from '@lucide/vue';
+import { RotateCcw, Settings, Trash2, Undo2 } from '@lucide/vue';
 import { useI18n } from 'vue-i18n';
 import { isLocale } from './i18n';
 const C = ['W', 'U', 'B', 'R', 'G'] as const;
+const MOXFIELD_DECK_URL = 'https://moxfield.com/decks/p36RvXctSEqtQpLgEDwbBQ';
 type Color = (typeof C)[number];
 type AuraType = 'wild' | 'sprawl' | 'fertile' | 'overgrowth' | 'market';
 type Pool = Record<Color, number>;
@@ -46,7 +47,11 @@ type LogTranslation = {
 type LogEntry = { time: string; message: string; state: string; translation?: LogTranslation };
 const { t, locale } = useI18n({ useScope: 'global' });
 const SETTINGS_KEY = 'twitch-storm-settings';
+const GITHUB_REPOSITORY_URL = 'https://github.com/daniele-tentoni/twitch-storm';
+const HELP_URL = `${GITHUB_REPOSITORY_URL}/blob/main/HELP.md`;
+const GITHUB_ISSUES_URL = `${GITHUB_REPOSITORY_URL}/issues/new`;
 const settingsError = ref<'readError' | 'writeError' | ''>('');
+const copyLinkStatus = ref<'copied' | 'copyError' | ''>('');
 let settingsReady = false;
 let settingsWriteAttempted = false;
 // useStorage returns an unbound ref when browser storage is unavailable.
@@ -95,6 +100,16 @@ const setLanguage = (event: Event) => {
   settingsWriteAttempted = false;
   settings.value = { locale: target.value };
   if (!settingsWriteAttempted && !settingsError.value) settingsError.value = 'writeError';
+};
+const copyLink = async () => {
+  copyLinkStatus.value = '';
+  try {
+    if (!navigator.clipboard) throw new Error('Clipboard API unavailable');
+    await navigator.clipboard.writeText(window.location.href);
+    copyLinkStatus.value = 'copied';
+  } catch {
+    copyLinkStatus.value = 'copyError';
+  }
 };
 const AURAS: Record<AuraType, AuraDefinition> = {
   wild: { name: 'Wild Growth', slots: 1, fixed: 'G' },
@@ -604,11 +619,22 @@ const calc = computed(() => {
       </p>
     </section>
     <small>{{ t('finish.explanation') }}</small>
+    <p class="decklist-link">
+      {{ t('finish.decklistNote') }}
+      <a :href="MOXFIELD_DECK_URL" target="_blank" rel="noopener noreferrer">
+        {{ MOXFIELD_DECK_URL }}
+      </a>
+    </p>
   </main>
 
   <main v-else-if="s.tab === 'logs'">
-    <h2>{{ t('logs.title') }}</h2>
-    <button @click="clearLogs">{{ t('logs.clear') }}</button>
+    <div class="log-header">
+      <h2>{{ t('logs.title') }}</h2>
+      <button class="log-clear" @click="clearLogs">
+        <Trash2 :size="20" aria-hidden="true" />
+        {{ t('logs.clear') }}
+      </button>
+    </div>
     <p v-if="!logs.length" class="log-empty">{{ t('logs.empty') }}</p>
     <ol v-else class="log-list">
       <li v-for="(entry, i) in [...logs].reverse()" :key="logs.length - i">
@@ -634,10 +660,50 @@ const calc = computed(() => {
         <option value="it">{{ t('settings.italian') }}</option>
       </select>
     </label>
+    <a class="help-link" :href="HELP_URL" target="_blank" rel="noopener noreferrer">
+      {{ t('settings.help') }}
+    </a>
+    <div class="settings-info">
+      <section>
+        <h3>{{ t('settings.aboutSiteTitle') }}</h3>
+        <p>{{ t('settings.aboutSite') }}</p>
+      </section>
+      <section>
+        <h3>{{ t('settings.aboutMeTitle') }}</h3>
+        <p>{{ t('settings.aboutMe') }}</p>
+      </section>
+      <section>
+        <h3>{{ t('settings.githubTitle') }}</h3>
+        <p>
+          <a :href="GITHUB_REPOSITORY_URL" target="_blank" rel="noopener noreferrer">
+            {{ t('settings.githubRepository') }}
+          </a>
+        </p>
+        <p>
+          {{ t('settings.issueSupportIntro') }}
+          <a :href="GITHUB_ISSUES_URL" target="_blank" rel="noopener noreferrer">
+            {{ t('settings.issueSupportLink') }}</a>.
+        </p>
+      </section>
+      <section>
+        <h3>{{ t('settings.supportTitle') }}</h3>
+        <p>{{ t('settings.supportMessage') }}</p>
+        <button :aria-label="t('settings.copyLink')" @click="copyLink">
+          {{ t('settings.copyLink') }}
+        </button>
+        <p v-if="copyLinkStatus === 'copied'" role="status">
+          {{ t(`settings.${copyLinkStatus}`) }}
+        </p>
+        <p v-else-if="copyLinkStatus" class="log-error" role="alert">
+          {{ t(`settings.${copyLinkStatus}`) }}
+        </p>
+      </section>
+    </div>
   </main>
 
-  <footer>
+  <footer v-if="s.tab === 'mana'">
     <button class="ghost" @click="askReset">
+      <RotateCcw :size="20" aria-hidden="true" />
       {{ armed ? t('confirmGame') : t('newGame') }}
     </button>
   </footer>
@@ -694,9 +760,64 @@ footer {
   justify-content: flex-end;
   margin-top: 16px;
 }
+footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
 h2 {
   font-size: 1rem;
   margin: 20px 0 8px;
+}
+.settings-info {
+  display: grid;
+  gap: 16px;
+  margin-top: 20px;
+}
+.settings-info section {
+  display: grid;
+  gap: 8px;
+}
+.settings-info h3 {
+  font-size: 0.95rem;
+}
+.settings-info p {
+  line-height: 1.45;
+}
+.help-link {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--ink);
+}
+.log-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.log-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 20px 0 8px;
+}
+.log-header h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.log-header .log-clear {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px;
+  gap: 6px;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.decklist-link {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
 }
 button,
 input,
@@ -852,7 +973,7 @@ button:disabled {
 .aura {
   flex-wrap: wrap;
   padding: 10px 0;
-  border-bottom: 1px solid var(--panel);
+  border-bottom: 1px solid #303030;
 }
 .aura-name {
   display: inline-flex;

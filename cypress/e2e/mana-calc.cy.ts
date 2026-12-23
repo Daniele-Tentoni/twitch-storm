@@ -61,6 +61,11 @@ describe('Twitch Storm', () => {
   it('mostra l’icona di rimozione accanto al nome degli incantesimi', () => {
     cy.contains('button', '+ Wild Growth').click();
     cy.contains('button', '+ Fertile Ground').click();
+    cy.get('.aura')
+      .first()
+      .should('have.css', 'border-bottom-width', '1px')
+      .and('have.css', 'border-bottom-style', 'solid')
+      .and('have.css', 'border-bottom-color', 'rgb(48, 48, 48)');
     [320, 375, 480].forEach((width) => {
       cy.viewport(width, 667);
       cy.get('.aura').each(($aura) => {
@@ -198,7 +203,7 @@ describe('Twitch Storm', () => {
     cy.window().its('scrollY').should('eq', 0);
   });
 
-  it('colloca nuova partita sotto il contenuto e permette di confermare il reset in entrambe le schermate', () => {
+  it('mostra nuova partita con un’icona solo nella schermata Mana', () => {
     cy.viewport(375, 667);
     cy.contains('button', 'Tappa la terra').click();
     cy.get('main').then(($main) => {
@@ -208,22 +213,20 @@ describe('Twitch Storm', () => {
         ).to.not.equal(0);
       });
     });
+    cy.contains('button', 'Nuova partita').find('svg').should('have.attr', 'aria-hidden', 'true');
     cy.contains('button', 'Nuova partita').click();
     cy.get('.mana.G b').should('have.text', '1');
     cy.contains('button', 'Confermi?').click();
     cy.get('.mana.G b').should('have.text', '0');
 
     cy.contains('button', 'Chiusura').click();
-    cy.get('main').then(($main) => {
-      cy.contains('button', 'Nuova partita').then(($button) => {
-        expect(
-          $main[0].compareDocumentPosition($button[0]) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ).to.not.equal(0);
-      });
-    });
-    cy.contains('button', 'Nuova partita').click();
-    cy.contains('button', 'Confermi?').click();
-    cy.contains('button', 'Tappa la terra').should('be.visible');
+    cy.contains('button', 'Nuova partita').should('not.exist');
+    cy.contains('button', 'Log').click();
+    cy.contains('button', 'Nuova partita').should('not.exist');
+    cy.get('[aria-label="Impostazioni"]').click();
+    cy.contains('button', 'Nuova partita').should('not.exist');
+    cy.contains('button', 'Mana').click();
+    cy.contains('button', 'Nuova partita').should('exist');
   });
 
   it('conserva i log dopo una nuova partita e li cancella solo su conferma', () => {
@@ -249,6 +252,26 @@ describe('Twitch Storm', () => {
     cy.contains('Nessun avvenimento registrato.').should('be.visible');
     cy.reload();
     cy.contains('Nessun avvenimento registrato.').should('be.visible');
+  });
+
+  it('allinea titolo e pulsante svuota-log su una riga anche su mobile', () => {
+    cy.viewport(320, 568);
+    cy.contains('button', 'Log').click();
+    cy.get('.log-header').then(($header) => {
+      const heading = $header.find('h2')[0];
+      const clearButton = $header.find('button')[0];
+      expect(heading).to.exist;
+      expect(clearButton).to.exist;
+      if (!heading || !clearButton) throw new Error('Intestazione dei log incompleta');
+
+      const headingRect = heading.getBoundingClientRect();
+      const buttonRect = clearButton.getBoundingClientRect();
+      expect(
+        Math.abs(headingRect.top + headingRect.height / 2 - buttonRect.top - buttonRect.height / 2),
+      ).to.be.lessThan(2);
+      expect(buttonRect.left).to.be.greaterThan(headingRect.right);
+      expect(buttonRect.right).to.be.at.most(heading.ownerDocument.documentElement.clientWidth);
+    });
   });
 
   it('mostra nei log solo il mana rilevante', () => {
@@ -280,6 +303,7 @@ describe('Twitch Storm', () => {
     cy.reload();
     cy.get('html').should('have.attr', 'lang', 'it');
     cy.get('.log-list').should('contain', 'Terra tappata: prodotto G.');
+    cy.contains('button', 'Mana').click();
     cy.contains('button', 'Nuova partita').click();
     cy.contains('button', 'Confermi?').click();
     cy.contains('button', 'Tappa la terra').should('exist');
@@ -295,10 +319,39 @@ describe('Twitch Storm', () => {
     });
   });
 
+  it('presenta il progetto e copia il link per condividerlo', () => {
+    cy.get('[aria-label="Impostazioni"]').click();
+    cy.contains('Chiunque potrebbe creare un’app simile con quattro prompt').should('be.visible');
+    cy.get('.help-link')
+      .should('have.text', 'Guida')
+      .and('have.attr', 'href', 'https://github.com/daniele-tentoni/twitch-storm/blob/main/HELP.md')
+      .and('have.attr', 'target', '_blank');
+    cy.readFile('HELP.md')
+      .should('contain', '## Indice')
+      .and('contain', '## Sezione Mana')
+      .and('contain', '## Domande frequenti');
+    cy.window().then((win) => {
+      const writeText = cy.stub().resolves();
+      Object.defineProperty(win.navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText },
+      });
+      cy.wrap(writeText).as('writeText');
+    });
+    cy.get('[aria-label="Copia il link"]').click();
+    cy.location('href').then((url) => {
+      cy.get('@writeText').should('have.been.calledWith', url);
+    });
+    cy.contains('[role="status"]', 'Link copiato').should('be.visible');
+  });
+
   it('calcola la chiusura e aggiorna il mana mancante', () => {
     cy.contains('button', '+ Fertile Ground').click();
     cy.contains('button', 'Tappa la terra').click();
     cy.contains('button', 'Chiusura').click();
+    cy.get('.decklist-link a')
+      .should('have.attr', 'href', 'https://moxfield.com/decks/p36RvXctSEqtQpLgEDwbBQ')
+      .and('have.text', 'https://moxfield.com/decks/p36RvXctSEqtQpLgEDwbBQ');
     cy.get('input[type=number]').clear().type('6');
     cy.get('.result')
       .should('contain', '9 mana totali')
