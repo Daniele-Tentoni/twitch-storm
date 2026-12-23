@@ -12,13 +12,16 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:e2e": "vite --host 127.0.0.1 --strictPort",
     "build": "npm run typecheck && vite build",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p cypress/tsconfig.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "cypress run"
+    "test:e2e": "cypress run",
+    "test:e2e:open": "run-p dev:e2e cypress:open",
+    "cypress:open": "cypress open"
   },
   "dependencies": {
     "@lucide/vue": "^1.95.0",
@@ -32,6 +35,7 @@
     "@vue/test-utils": "^2.4.6",
     "cypress": "^16.0.0",
     "jsdom": "^31.0.0",
+    "npm-run-all2": "^9.1.0",
     "prettier": "3.10.3",
     "typescript": "^5.9.3",
     "vite": "^8.4.5",
@@ -40,6 +44,6 @@
     "vue-tsc": "^3.4.4"
   },
   "allowScripts": {
-    "cypress@14.5.4": true
+    "cypress@16.6.0": true
   }
 }

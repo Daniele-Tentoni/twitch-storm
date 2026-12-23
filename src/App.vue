@@ -14,6 +14,8 @@ type Game = {
   auras: Aura[];
   pool: Pool;
   history: Pool[];
+  landTapped: boolean;
+  landHistory: boolean[];
   tab: 'mana' | 'mill' | 'logs' | 'settings';
   cards: number | string;
   finisher: number;
@@ -114,6 +116,8 @@ const fresh = (): Game => ({
   auras: [],
   pool: empty(),
   history: [],
+  landTapped: false,
+  landHistory: [],
   tab: 'mana',
   cards: 40,
   finisher: 0,
@@ -133,7 +137,14 @@ const game = useStorage<Game>('twitch-storm', fresh(), undefined, {
       const saved: unknown = JSON.parse(raw);
       if (saved !== null && (typeof saved !== 'object' || Array.isArray(saved)))
         throw new Error('Invalid game');
-      return { ...fresh(), ...saved };
+      const restored = { ...fresh(), ...saved };
+      if (
+        !Array.isArray(restored.landHistory) ||
+        restored.landHistory.length !== restored.history.length ||
+        !restored.landHistory.every((tapped) => typeof tapped === 'boolean')
+      )
+        restored.landHistory = Array(restored.history.length).fill(false);
+      return restored;
     },
     write: (value) => {
       gameStorageBound = true;
@@ -328,7 +339,11 @@ const logFinisher = () => {
 const remember = () => {
   ensureLogStarted();
   s.history.push({ ...s.pool });
-  if (s.history.length > 50) s.history.shift();
+  s.landHistory.push(s.landTapped);
+  if (s.history.length > 50) {
+    s.history.shift();
+    s.landHistory.shift();
+  }
 };
 const add = (type: AuraType) => {
   ensureLogStarted();
@@ -363,7 +378,9 @@ const setAuraColor = (aura: Aura, index: number, slot: number, color: Color) => 
   });
 };
 const tap = () => {
+  if (s.landTapped) return;
   remember();
+  s.landTapped = true;
   produced.value.forEach((c) => s.pool[c]++);
   logEvent('tap', { produced: produced.value.join(' ') });
   navigator.vibrate?.(30);
@@ -384,6 +401,7 @@ const pay = (generic: number, name: string) => {
     s.pool[c] -= n;
     generic -= n;
   }
+  s.landTapped = false;
   logEvent('pay', { name, cost });
 };
 const undo = () => {
@@ -391,6 +409,7 @@ const undo = () => {
   if (p) {
     ensureLogStarted();
     s.pool = p;
+    s.landTapped = s.landHistory.pop() ?? false;
     logEvent('undo');
   }
 };
@@ -447,7 +466,22 @@ const calc = computed(() => {
   <p v-if="settingsError" class="log-error" role="alert">{{ t(`settings.${settingsError}`) }}</p>
   <main v-if="s.tab === 'mana'">
     <section class="pool">
-      <p class="millable" aria-live="polite">{{ millable }} mill</p>
+      <div class="pool-header">
+        <p class="millable" aria-live="polite">{{ millable }} mill</p>
+        <div class="pool-actions">
+          <button
+            :aria-label="t('mana.undo')"
+            :title="t('mana.undo')"
+            :disabled="!s.history.length"
+            @click="undo"
+          >
+            <Undo2 :size="22" aria-hidden="true" />
+          </button>
+          <button :aria-label="t('mana.clear')" :title="t('mana.clear')" @click="clear">
+            <Trash2 :size="22" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       <div class="colors">
         <div v-for="c in C" :key="c" :class="['mana', c]">
           <button :aria-label="t('mana.add', { color: t(`colors.${c}`) })" @click="change(c, 1)">
@@ -460,19 +494,6 @@ const calc = computed(() => {
             −
           </button>
         </div>
-      </div>
-      <div class="row pool-actions">
-        <button
-          :aria-label="t('mana.undo')"
-          :title="t('mana.undo')"
-          :disabled="!s.history.length"
-          @click="undo"
-        >
-          <Undo2 :size="20" aria-hidden="true" />
-        </button>
-        <button :aria-label="t('mana.clear')" :title="t('mana.clear')" @click="clear">
-          <Trash2 :size="20" aria-hidden="true" />
-        </button>
       </div>
     </section>
 
@@ -492,8 +513,14 @@ const calc = computed(() => {
       </span>
     </div>
 
-    <button class="tap" @click="tap">
-      {{ t('mana.tap') }}
+    <button
+      class="tap"
+      :class="{ tapped: s.landTapped }"
+      :aria-pressed="s.landTapped"
+      :disabled="s.landTapped"
+      @click="tap"
+    >
+      {{ t(s.landTapped ? 'mana.tapped' : 'mana.tap') }}
       <span
         ><i v-for="(c, i) in produced" :key="i" :class="['pip', c]">{{ c }}</i></span
       >
@@ -711,10 +738,20 @@ button:disabled {
   display: block;
 }
 .millable {
-  text-align: center;
-  margin-bottom: 8px;
-  font-size: 1.125rem;
+  min-width: 0;
+  font-size: 1.2rem;
   font-weight: 700;
+}
+.pool-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.pool-header .millable {
+  flex: 1;
+  text-align: left;
 }
 .colors {
   display: grid;
@@ -736,8 +773,18 @@ button:disabled {
 }
 .pool-actions button {
   display: flex;
+  flex: 0 0 50px;
   align-items: center;
   justify-content: center;
+  width: 50px;
+  height: 50px;
+  padding: 10px;
+  border: 2px solid #8fbb93;
+}
+.pool-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
 }
 .W {
   --c: #514934;
@@ -769,6 +816,13 @@ button:disabled {
   background: var(--panel);
   color: var(--ink);
   box-shadow: inset 0 0 0 2px var(--ink);
+  transition:
+    opacity 150ms ease,
+    box-shadow 150ms ease;
+}
+.tap.tapped {
+  opacity: 0.6;
+  box-shadow: inset 0 0 0 3px #8fbb93;
 }
 .tap span {
   display: flex;

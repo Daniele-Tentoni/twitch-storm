@@ -83,14 +83,22 @@ describe('Twitch Storm', () => {
     cy.contains('button', '+ Fertile Ground').click();
     cy.contains('.aura', 'Fertile Ground').find('.slot button.R').click();
     cy.contains('button', 'Tappa la terra').click();
+    cy.get('.tap')
+      .should('have.attr', 'aria-pressed', 'true')
+      .and('be.disabled')
+      .and('have.class', 'tapped')
+      .and('contain', 'Terra tappata')
+      .and('have.css', 'transform', 'none');
     cy.get('.mana.G b').should('have.text', '4');
     cy.get('.mana.U b').should('have.text', '0');
     cy.get('.mana.R b').should('have.text', '1');
 
     cy.reload();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'true').and('be.disabled');
     cy.get('.mana.G b').should('have.text', '4');
     cy.contains('.aura', 'Overgrowth').should('exist');
     cy.get('button[aria-label="Annulla"]').click();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'false').and('be.enabled');
     cy.get('.mana.G b').should('have.text', '0');
     cy.get('.mana.R b').should('have.text', '0');
   });
@@ -104,10 +112,30 @@ describe('Twitch Storm', () => {
         if (!view) throw new Error('Finestra dell’applicazione non disponibile');
         const style = view.getComputedStyle($indicator[0]);
         expect(Number(style.fontWeight)).to.be.at.least(700);
-        expect(parseFloat(style.fontSize)).to.be.greaterThan(
-          parseFloat(view.getComputedStyle(view.document.body).fontSize),
-        );
+        expect(parseFloat(style.fontSize)).to.be.at.least(19);
       });
+    cy.get('.pool-header').then(($header) => {
+      const header = $header[0].getBoundingClientRect();
+      const millable = $header.find('.millable')[0].getBoundingClientRect();
+      const actions = $header.find('.pool-actions')[0].getBoundingClientRect();
+      expect(millable.left).to.be.closeTo(header.left, 1);
+      expect(actions.right).to.be.closeTo(header.right, 1);
+      expect(millable.right).to.be.lessThan(actions.left);
+      expect(
+        Math.abs(millable.top + millable.height / 2 - (actions.top + actions.height / 2)),
+      ).to.be.at.most(1);
+    });
+    cy.get('.pool-actions button').each(($button) => {
+      const bounds = $button[0].getBoundingClientRect();
+      const view = $button[0].ownerDocument.defaultView;
+      if (!view) throw new Error('Finestra dell’applicazione non disponibile');
+      const style = view.getComputedStyle($button[0]);
+      expect(bounds.width).to.be.at.least(48);
+      expect(bounds.height).to.be.at.least(48);
+      expect(style.borderStyle).to.equal('solid');
+      expect(parseFloat(style.borderTopWidth)).to.be.at.least(2);
+      expect(style.borderTopColor).not.to.equal('rgba(0, 0, 0, 0)');
+    });
     cy.get('nav').then(($nav) => {
       const navTop = $nav[0].getBoundingClientRect().top;
       cy.get('.land-base button, .tap, .untap button').each(($button) => {
@@ -126,16 +154,48 @@ describe('Twitch Storm', () => {
     cy.window().its('scrollY').should('eq', 0);
     cy.get('.tap .pip').first().should('have.text', 'U');
     cy.contains('button', '+ Fertile Ground').click();
-    cy.contains('button', 'Tappa la terra').click().click().click();
+    cy.contains('button', 'Tappa la terra').click();
+    cy.get('.tap').should('have.class', 'tapped').and('be.disabled');
+    cy.get('.mana.U button').first().click().click().click().click();
     cy.get('.millable').should('have.text', '8 mill');
     cy.contains('button', 'Twitch').click();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'false').and('be.enabled');
     cy.get('.millable').should('have.text', '4 mill');
     cy.get('button[aria-label="Annulla"]').click();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'true').and('be.disabled');
     cy.get('.millable').should('have.text', '8 mill');
     cy.reload();
     cy.get('.millable').should('have.text', '8 mill');
     cy.get('button[aria-label="Svuota riserva"]').click();
     cy.get('.millable').should('have.text', '0 mill');
+  });
+
+  it('mantiene le funzioni principali accessibili sul viewport OnePlus Nord 2T', () => {
+    cy.viewport(412, 915);
+    cy.window().its('innerWidth').should('eq', 412);
+    cy.window().its('innerHeight').should('eq', 915);
+    cy.get('.pool-header, .land-base, .tap, .untap, .wrap').each(($element) => {
+      const bounds = $element[0].getBoundingClientRect();
+      const navTop = $element[0].ownerDocument.querySelector('nav')?.getBoundingClientRect().top;
+      if (navTop === undefined) throw new Error('Barra di navigazione non disponibile');
+      expect(bounds.top).to.be.at.least(0);
+      expect(bounds.bottom).to.be.at.most(navTop);
+    });
+    cy.get('.pool-actions button')
+      .should('have.length', 2)
+      .each(($button) => {
+        cy.wrap($button).should('be.visible');
+      });
+    cy.get('.tap').should('be.visible').and('be.enabled');
+    cy.contains('button', '+ Fertile Ground').should('be.visible').click();
+    cy.contains('button', 'Tappa la terra').click();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'true');
+    cy.contains('button', 'Vizier').should('be.enabled').click();
+    cy.get('.tap').should('have.attr', 'aria-pressed', 'false');
+    cy.document().then((doc) => {
+      expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth);
+    });
+    cy.window().its('scrollY').should('eq', 0);
   });
 
   it('colloca nuova partita sotto il contenuto e permette di confermare il reset in entrambe le schermate', () => {
