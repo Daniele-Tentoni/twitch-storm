@@ -39,7 +39,17 @@ npm test
 npm run test:e2e
 ```
 
-Per formattare il codice o verificarne la formattazione:
+Per eseguire i test end-to-end in locale e visualizzarli nel runner Cypress, usare:
+
+```
+npm run test:e2e:open
+```
+
+Il comando avvia insieme il server Vite e Cypress. In alternativa, `npm run cypress:open` apre
+il runner quando il server è già in esecuzione. Nel runner, scegliere un browser e lo spec
+`cypress/e2e/mana-calc.cy.ts` per osservare i test interattivamente.
+
+Per formattare il codice e i file Markdown del progetto o verificarne la formattazione:
 
 ```
 npm run format

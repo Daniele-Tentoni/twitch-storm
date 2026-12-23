@@ -29,6 +29,14 @@ beforeEach(() => {
 });
 
 describe('riserva di mana', () => {
+  it('raggruppa le carte millabili e le azioni della riserva nella stessa intestazione', () => {
+    const wrapper = mount(App);
+    const header = wrapper.get('.pool-header');
+
+    expect(header.get('.millable').text()).toBe('0 mill');
+    expect(header.findAll('.pool-actions button')).toHaveLength(2);
+  });
+
   it('offre soltanto gli incantesimi richiesti e i quattro effetti di stappo', () => {
     const wrapper = mount(App);
     expect(wrapper.findAll('.wrap button').map((b) => b.text())).toEqual([
@@ -75,6 +83,69 @@ describe('riserva di mana', () => {
     await wrapper.get('[aria-label="Annulla"]').trigger('click');
     expect(pool(wrapper, 'G')).toBe('0');
     expect(pool(wrapper, 'U')).toBe('0');
+  });
+
+  it('mostra la terra tappata e permette di stappare annullando la pescata di mana', async () => {
+    const wrapper = mount(App);
+    const land = wrapper.get('.tap');
+
+    expect(land.attributes('aria-pressed')).toBe('false');
+    expect(land.classes()).not.toContain('tapped');
+    await land.trigger('click');
+    expect(land.attributes('aria-pressed')).toBe('true');
+    expect(land.attributes('disabled')).toBeDefined();
+    expect(land.classes()).toContain('tapped');
+    expect(pool(wrapper, 'G')).toBe('1');
+
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
+    expect(land.attributes('aria-pressed')).toBe('false');
+    expect(land.attributes('disabled')).toBeUndefined();
+    expect(pool(wrapper, 'G')).toBe('0');
+  });
+
+  it('conserva lo stato tappato nel salvataggio e ripristina le partite precedenti come stappate', async () => {
+    const data = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => data.set(key, value),
+    });
+
+    const wrapper = mount(App);
+    await wrapper.get('.tap').trigger('click');
+    expect(JSON.parse(data.get('twitch-storm') ?? '{}').landTapped).toBe(true);
+    wrapper.unmount();
+
+    const restored = mount(App);
+    expect(restored.get('.tap').attributes('aria-pressed')).toBe('true');
+    expect(restored.get('.tap').attributes('disabled')).toBeDefined();
+    restored.unmount();
+
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((key: string) =>
+        key === 'twitch-storm' ? JSON.stringify({ auras: [] }) : null,
+      ),
+      setItem: vi.fn(),
+    });
+    const legacy = mount(App);
+    expect(legacy.get('.tap').attributes('aria-pressed')).toBe('false');
+    expect(legacy.get('.tap').attributes('disabled')).toBeUndefined();
+  });
+
+  it('stappa la terra pagando un effetto e la ritappa quando si annulla il pagamento', async () => {
+    const wrapper = mount(App);
+    await button(wrapper, 'Tappa la terra').trigger('click');
+    await wrapper.get('[aria-label="Aggiungi Blu"]').trigger('click');
+    await button(wrapper, 'Vizier').trigger('click');
+
+    const land = wrapper.get('.tap');
+    expect(land.attributes('aria-pressed')).toBe('false');
+    expect(land.attributes('disabled')).toBeUndefined();
+
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
+    expect(land.attributes('aria-pressed')).toBe('true');
+    expect(land.attributes('disabled')).toBeDefined();
+    expect(pool(wrapper, 'G')).toBe('1');
+    expect(pool(wrapper, 'U')).toBe('1');
   });
 
   it('mantiene funzionanti i Market Festival salvati in partite precedenti', async () => {
@@ -354,6 +425,7 @@ describe('log degli avvenimenti', () => {
     expect(removeItem).toHaveBeenCalledWith('twitch-storm-log');
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     await button(wrapper, 'Mana').trigger('click');
+    await wrapper.get('[aria-label="Annulla"]').trigger('click');
     await button(wrapper, 'Tappa la terra').trigger('click');
     expect(setItem.mock.calls.some(([key]) => key === 'twitch-storm-log')).toBe(true);
     confirm.mockRestore();
