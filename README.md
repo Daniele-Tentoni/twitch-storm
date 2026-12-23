@@ -15,7 +15,10 @@ vengono sincronizzati con altri dispositivi.
 Nella sezione **Impostazioni** è possibile scegliere tra inglese (predefinito) e italiano.
 La scelta è salvata nel browser, separatamente dalla partita, e viene mantenuta anche iniziandone
 una nuova. I nuovi log si adattano alla lingua selezionata; gli eventi registrati prima di questa
-funzione mantengono il testo originale.
+funzione mantengono il testo originale. La sezione presenta anche il sito e il suo autore, e consente
+di copiare il link dell’app per condividerlo. Include inoltre il collegamento al repository GitHub
+e alle issue, per chiedere supporto o proporre nuove funzionalità.
+Il link **Guida** apre [HELP.md su GitHub](https://github.com/daniele-tentoni/twitch-storm/blob/main/HELP.md), con indice, guida alla sezione Mana e domande frequenti in italiano e inglese.
 
 Anche la partita è salvata nel browser tramite VueUse. Se i dati della partita non sono leggibili,
 l'app avvisa e non li sovrascrive fino alla conferma di una nuova partita.

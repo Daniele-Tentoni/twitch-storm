@@ -21,6 +21,7 @@ const messages = {
     },
     finish: {
       title: 'Finish',
+      decklistNote: "This is the reference decklist I'm optimizing the app for:",
       cards: "Cards in opponent's library",
       draw: 'How to make them draw',
       flashback: 'Deep Analysis in flashback (+3 life)',
@@ -64,6 +65,22 @@ const messages = {
       language: 'Language',
       english: 'English',
       italian: 'Italiano',
+      help: 'Help guide',
+      aboutSiteTitle: 'About the site',
+      aboutSite:
+        'Twitch Storm is a lightweight companion for tracking mana, enchantments, and game progress.',
+      aboutMeTitle: 'About me',
+      aboutMe: "I'm Daniele Tentoni, the creator of Twitch Storm.",
+      githubTitle: 'On GitHub',
+      githubRepository: 'GitHub repository',
+      issueSupportIntro: 'For support or feature requests, you can',
+      issueSupportLink: 'open a GitHub issue',
+      supportTitle: 'Support the project',
+      supportMessage:
+        'You can support me by sharing this app with your friends. Copy the link below and send it in a message. Anyone could build a similar app with four prompts; if they choose not to, it may be because they believe in this project. Sharing it is a simple way to help me keep it going.',
+      copyLink: 'Copy app link',
+      copied: 'Link copied. Thanks for sharing!',
+      copyError: 'Could not copy the link. You can copy it from the browser address bar instead.',
       readError: 'Could not read saved settings. Choose a language to replace them.',
       writeError: 'Could not save settings. The language may be lost when the app closes.',
     },
@@ -99,6 +116,8 @@ const messages = {
     },
     finish: {
       title: 'Chiusura',
+      decklistNote:
+        'Questa è la lista di riferimento per la quale sto ottimizzando questa applicazione:',
       cards: 'Carte nel grimorio avversario',
       draw: 'Come lo fai pescare',
       flashback: 'Deep Analysis in flashback (+3 vite)',
@@ -142,6 +161,23 @@ const messages = {
       language: 'Lingua',
       english: 'English',
       italian: 'Italiano',
+      help: 'Guida',
+      aboutSiteTitle: 'Informazioni sul sito',
+      aboutSite:
+        'Twitch Storm è uno strumento leggero per tenere traccia del mana, degli incantesimi e dell’andamento della partita.',
+      aboutMeTitle: 'Chi sono',
+      aboutMe: 'Sono Daniele Tentoni, l’autore di Twitch Storm.',
+      githubTitle: 'Su GitHub',
+      githubRepository: 'Repository GitHub',
+      issueSupportIntro: 'Per ricevere supporto o proporre nuove funzionalità, puoi',
+      issueSupportLink: 'aprire una issue su GitHub',
+      supportTitle: 'Sostieni il progetto',
+      supportMessage:
+        'Puoi supportarmi condividendo l’app con i tuoi amici. Copia il link qui sotto e invialo con un messaggio. Chiunque potrebbe creare un’app simile con quattro prompt; se non lo fa, forse è perché crede nel mio progetto. Condividerla è un modo semplice per aiutarmi a portarlo avanti.',
+      copyLink: 'Copia il link',
+      copied: 'Link copiato. Grazie per averlo condiviso!',
+      copyError:
+        'Non è stato possibile copiare il link. Puoi copiarlo dalla barra degli indirizzi del browser.',
       readError: 'Impossibile leggere le impostazioni salvate. Scegli una lingua per sostituirle.',
       writeError:
         'Impossibile salvare le impostazioni: la lingua potrebbe andare persa alla chiusura.',

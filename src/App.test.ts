@@ -279,6 +279,27 @@ describe('riserva di mana', () => {
       vi.useRealTimers();
     }
   });
+
+  it('mostra Nuova partita con icona solo nella scheda Mana', async () => {
+    const wrapper = mount(App);
+    const newGameButton = button(wrapper, 'Nuova partita');
+    expect(newGameButton.get('svg').attributes('aria-hidden')).toBe('true');
+
+    await button(wrapper, 'Chiusura').trigger('click');
+    expect(wrapper.findAll('button').some((item) => item.text().includes('Nuova partita'))).toBe(
+      false,
+    );
+    await button(wrapper, 'Log').trigger('click');
+    expect(wrapper.findAll('button').some((item) => item.text().includes('Nuova partita'))).toBe(
+      false,
+    );
+    await wrapper.get('[aria-label="Impostazioni"]').trigger('click');
+    expect(wrapper.findAll('button').some((item) => item.text().includes('Nuova partita'))).toBe(
+      false,
+    );
+    await button(wrapper, 'Mana').trigger('click');
+    expect(button(wrapper, 'Nuova partita').exists()).toBe(true);
+  });
 });
 
 describe('log degli avvenimenti', () => {
@@ -306,6 +327,7 @@ describe('log degli avvenimenti', () => {
     await button(wrapper, 'Chiusura').trigger('click');
     await wrapper.get('input').setValue(6);
     await wrapper.get('select').setValue('2');
+    await button(wrapper, 'Mana').trigger('click');
     await button(wrapper, 'Nuova partita').trigger('click');
     await button(wrapper, 'Confermi?').trigger('click');
     expect(wrapper.findAll('button').some((item) => item.text() === 'Svuota log')).toBe(false);
@@ -330,7 +352,9 @@ describe('log degli avvenimenti', () => {
       ),
     ).toBe(true);
     const count = wrapper.findAll('.log-list li').length;
-    await button(wrapper, 'Svuota log').trigger('click');
+    const clearLogsButton = button(wrapper, 'Svuota log');
+    expect(clearLogsButton.get('svg').attributes('aria-hidden')).toBe('true');
+    await clearLogsButton.trigger('click');
     expect(confirm).toHaveBeenCalledOnce();
     expect(wrapper.findAll('.log-list li')).toHaveLength(count);
     wrapper.unmount();
@@ -454,6 +478,66 @@ describe('log degli avvenimenti', () => {
 });
 
 describe('impostazioni della lingua', () => {
+  it('presenta il progetto e permette di copiare il link in entrambe le lingue', async () => {
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    try {
+      const wrapper = mountComponent(App, { global: { plugins: [createAppI18n()] } });
+      await wrapper.get('[aria-label="Settings"]').trigger('click');
+
+      const helpLink = wrapper.get('.help-link');
+      expect(helpLink.text()).toBe('Help guide');
+      expect(helpLink.attributes('href')).toBe(
+        'https://github.com/daniele-tentoni/twitch-storm/blob/main/HELP.md',
+      );
+      expect(wrapper.text()).toContain('About the site');
+      expect(wrapper.text()).toContain('About me');
+      expect(wrapper.text()).toContain('four prompts');
+      expect(wrapper.get('a[href="https://github.com/daniele-tentoni/twitch-storm"]').text()).toBe(
+        'GitHub repository',
+      );
+      expect(
+        wrapper.get('a[href="https://github.com/daniele-tentoni/twitch-storm/issues/new"]').text(),
+      ).toBe('open a GitHub issue');
+      expect(wrapper.text()).toContain('For support or feature requests');
+      await wrapper.get('[aria-label="Copy app link"]').trigger('click');
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.href));
+      expect(wrapper.get('[role="status"]').text()).toContain('Link copied');
+
+      writeText.mockRejectedValueOnce(new Error('Clipboard permission denied'));
+      await wrapper.get('[aria-label="Copy app link"]').trigger('click');
+      await vi.waitFor(() =>
+        expect(wrapper.get('[role="alert"]').text()).toContain('Could not copy'),
+      );
+
+      await wrapper.get('select').setValue('it');
+      expect(helpLink.text()).toBe('Guida');
+      expect(wrapper.text()).toContain('Informazioni sul sito');
+      expect(wrapper.text()).toContain('Chi sono');
+      expect(wrapper.text()).toContain('quattro prompt');
+      expect(wrapper.get('a[href="https://github.com/daniele-tentoni/twitch-storm"]').text()).toBe(
+        'Repository GitHub',
+      );
+      expect(
+        wrapper.get('a[href="https://github.com/daniele-tentoni/twitch-storm/issues/new"]').text(),
+      ).toBe('aprire una issue su GitHub');
+      expect(wrapper.text()).toContain('ricevere supporto o proporre nuove funzionalità');
+      expect(wrapper.text()).toContain('Copia il link');
+      expect(wrapper.get('[role="alert"]').text()).toContain('Non è stato possibile copiare');
+    } finally {
+      if (clipboardDescriptor) {
+        Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    }
+  });
+
   it('usa inglese per default e conserva la lingua scelta anche dopo una nuova partita', async () => {
     const data = new Map<string, string>();
     vi.stubGlobal('localStorage', {
@@ -476,6 +560,7 @@ describe('impostazioni della lingua', () => {
     expect(wrapper.text()).toContain('Terra: G; incantesimi: nessuno; riserva: G:1.');
     expect(wrapper.text()).toContain('Aggiunto 1 mana Blu.');
     expect(wrapper.text()).toContain('Pescata finale: Deep Analysis in flashback (+3 vite).');
+    await button(wrapper, 'Mana').trigger('click');
     await button(wrapper, 'Nuova partita').trigger('click');
     await button(wrapper, 'Confermi?').trigger('click');
     wrapper.unmount();
@@ -543,6 +628,24 @@ describe('impostazioni della lingua', () => {
 });
 
 describe('calcolo della chiusura', () => {
+  it('mostra il link alla lista Moxfield nella sezione Finish', async () => {
+    const wrapper = mount(App);
+    await button(wrapper, 'Chiusura').trigger('click');
+
+    const decklist = wrapper.get('.decklist-link a');
+    expect(decklist.text()).toBe('https://moxfield.com/decks/p36RvXctSEqtQpLgEDwbBQ');
+    expect(decklist.attributes('href')).toBe('https://moxfield.com/decks/p36RvXctSEqtQpLgEDwbBQ');
+    expect(wrapper.get('.decklist-link').text()).toContain(
+      'la lista di riferimento per la quale sto ottimizzando questa applicazione',
+    );
+    expect(
+      wrapper
+        .get('main > small')
+        .element.compareDocumentPosition(wrapper.get('.decklist-link').element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+  });
+
   it.each([
     [0, 0, 4, 1],
     [1, 0, 4, 1],
