@@ -48,7 +48,7 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
-      - uses: cypress-io/github-action@v7.4.11
+      - uses: cypress-io/github-action@v7.4.12
         with:
           browser: ${{ matrix.browser }}
           start: npm run dev -- --host 127.0.0.1 --strictPort
